@@ -39,12 +39,12 @@ impl Janela {
                 .primary_button_text("Renomear")
                 .content(StackPanel::new().spacing(8.0).children((
                     campo(&p.nome),
-                    explicacao("O nome muda só no SharkNVR. No app Mercusys, continua o de antes.").width(LARGURA),
+                    explicacao("O nome muda só no SharkNVR. No app do fabricante, continua o de antes.").width(LARGURA),
                 ))),
             Some(Pergunta::ApagarPosicao(p)) => sem_volta()
                 .title(format!("Apagar a posição “{}”?", p.nome))
                 .primary_button_text("Apagar")
-                .content(recado("Ela some também do app Mercusys.")),
+                .content(recado("Ela some também do app do fabricante.")),
             Some(Pergunta::ApagarArquivo(p)) => sem_volta()
                 .title("Mandar para a lixeira?")
                 .primary_button_text("Apagar")

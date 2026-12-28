@@ -278,7 +278,7 @@ impl Janela {
             Fase::Senha => (
                 glifo::CADEADO,
                 "A câmera recusou o usuário ou a senha",
-                "Use os da Conta da câmera, criada nas configurações avançadas do app Mercusys. Várias tentativas \
+                "Use os da conta da câmera, criada no app do fabricante. Várias tentativas \
                  erradas seguidas bloqueiam a câmera por um tempo."
                     .into(),
             ),

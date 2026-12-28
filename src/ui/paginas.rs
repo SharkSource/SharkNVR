@@ -127,8 +127,8 @@ impl Janela {
             keyed(
                 "explicacao",
                 texto(
-                    "No app Mercusys, abra Configurações do dispositivo > Configurações avançadas > Conta da câmera e \
-                     crie um usuário e uma senha. Use-os aqui, não os do app.",
+                    "No app do fabricante, crie um usuário e uma senha para a câmera. A opção costuma ficar nas \
+                     configurações avançadas, com um nome como Conta da câmera. Use-os aqui, não os do app.",
                     CORPO,
                 )
                 .opacity(APOIO)
@@ -168,7 +168,7 @@ impl Janela {
                     "nenhuma",
                     explicacao(
                         "Nenhuma câmera encontrada. Ela precisa estar ligada e na mesma rede. O endereço também \
-                         aparece no app Mercusys, nas informações da câmera.",
+                         aparece no app do fabricante, nas informações da câmera.",
                     ),
                 ));
             }
@@ -384,9 +384,9 @@ impl Janela {
             ),
         ));
         v.push(keyed(
-            "mercusys",
+            "outros-ajustes",
             explicacao(
-                "Visão noturna, luz, alarme, privacidade e áreas de detecção continuam no app Mercusys: a câmera \
+                "Visão noturna, luz, alarme, privacidade e áreas de detecção continuam no app do fabricante: a câmera \
                  não abre esses ajustes para outros programas.",
             )
             .margin(Thickness::new(0.0, 4.0, 0.0, 0.0)),
@@ -408,7 +408,7 @@ impl Janela {
                 desenho(glifo::MOVIMENTO),
                 "Gravar quando houver movimento",
                 "Começa 5 segundos antes e termina 10 segundos depois. Funciona enquanto o SharkNVR estiver aberto, \
-                 com a detecção de movimento ligada no app Mercusys.",
+                 com a detecção de movimento ligada no app do fabricante.",
                 // Como no Windows 11: o estado antes, e a chave alinhada com os outros controles.
                 StackPanel::new()
                     .orientation(Orientation::Horizontal)
@@ -462,7 +462,7 @@ impl Janela {
             ajuste(
                 marca(20.0),
                 "SharkNVR",
-                "Fala só com a câmera, na sua rede; nada vai para a internet. Não é um produto da Mercusys.",
+                "Fala só com a câmera, na sua rede; nada vai para a internet. Sem vínculo com fabricantes de câmeras.",
                 texto(concat!("Versão ", env!("CARGO_PKG_VERSION")), CORPO).opacity(APOIO),
             ),
         ));
