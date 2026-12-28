@@ -5,8 +5,8 @@
   </picture>
 </h1>
 
-App para Windows que mostra, move e grava câmeras Mercusys MC510, uma ou várias lado a lado. Feito em Rust, com WinUI 3
-e Fluent Design. Fala só com a câmera, na sua rede: **sem nuvem e sem acesso à internet**.
+App para Windows que mostra, move e grava câmeras de segurança, uma ou várias lado a lado. Feito em Rust, com WinUI 3 e
+Fluent Design. Fala só com a câmera, na sua rede: **sem nuvem e sem acesso à internet**.
 
 **[Baixar a versão mais recente](https://github.com/SharkSource/SharkNVR/releases/latest)**
 
@@ -36,8 +36,8 @@ tem assinatura digital, então o Windows pode exibir um aviso na primeira vez. A
 
 ## Conectar
 
-1. No app Mercusys, abra a câmera e vá em Configurações do dispositivo, Configurações avançadas, Conta da câmera.
-   Crie um usuário e uma senha.
+1. No app do fabricante, crie um usuário e uma senha para a câmera. A opção costuma ficar nas configurações avançadas,
+   com um nome como Conta da câmera.
 2. No SharkNVR, escolha a câmera encontrada na rede e digite esse usuário e essa senha.
 
 Para pôr mais uma, use Adicionar câmera, em Ajustes.
@@ -47,10 +47,10 @@ O app fala com a câmera por RTSP e ONVIF, na rede local.
 
 ## Limites
 
-- Só foi testado com a MC510. Outras câmeras com RTSP e ONVIF podem funcionar em parte.
+- Só foi testado com um modelo de câmera. Outras com RTSP e ONVIF podem funcionar em parte.
 - Sem placa de vídeo, a imagem é desenhada pelo processador, e o realce costuma se desligar.
-- A MC510 diz por ONVIF que aceita outra taxa de vídeo, mas mantém a dela; o app percebe e para de oferecer.
-- Visão noturna, luz, alarme e privacidade só mudam no app Mercusys.
+- Há câmera que diz por ONVIF que aceita outra taxa de vídeo, mas mantém a dela; o app percebe e para de oferecer.
+- Visão noturna, luz, alarme e privacidade só mudam no app do fabricante.
 - A gravação por movimento funciona com o SharkNVR aberto.
 - Várias senhas erradas seguidas bloqueiam a câmera por um tempo. O app nunca repete sozinho uma senha recusada.
 
@@ -87,4 +87,4 @@ cargo run --example simulada   # câmeras de mentira em 127.0.0.1:12020:10554 e 
 têm as próprias licenças, que acompanham cada versão. O realce usa o FidelityFX Super Resolution 1.0, da AMD, e a rede
 ArtCNN, de João Chrisóstomo, ambos sob a licença MIT.
 
-O SharkNVR não tem vínculo com a Mercusys nem com a TP-Link.
+O SharkNVR não tem vínculo com fabricantes de câmeras.
