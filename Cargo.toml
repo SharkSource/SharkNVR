@@ -1,6 +1,6 @@
 [package]
 name = "sharknvr"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Controle e gravação da câmera Mercusys MC510, em Rust e WinUI 3"
 publish = false

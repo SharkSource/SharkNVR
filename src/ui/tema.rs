@@ -87,7 +87,9 @@ pub fn icone(g: &str, tamanho: f64) -> FontIcon {
 /// O ícone do app.
 pub fn marca(tamanho: f64) -> Image {
     Image::new()
-        .source_data(EncodedImage::from_static(include_bytes!("../../assets/sharknvr.png")))
+        .source_data(EncodedImage::from_static(include_bytes!(
+            "../../assets/sharknvr-mini.png"
+        )))
         .width(tamanho)
         .height(tamanho)
 }

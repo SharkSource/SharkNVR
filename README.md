@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="assets/sharknvr.png" width="128" alt="Logo do SharkNVR">
-</p>
-
-<h1 align="center">SharkNVR</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/sharknvr-nome-escuro.svg">
+    <img src="assets/sharknvr-nome.svg" width="428" alt="SharkNVR">
+  </picture>
+</h1>
 
 App para Windows que mostra, move e grava câmeras Mercusys MC510, uma ou várias lado a lado. Feito em Rust, com WinUI 3
 e Fluent Design. Fala só com a câmera, na sua rede: **sem nuvem e sem acesso à internet**.
