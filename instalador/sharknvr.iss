@@ -44,13 +44,19 @@ Name: "area"; Description: "Criar um atalho na área de trabalho"; Flags: unchec
 ; O Windows App Runtime da versão anterior pode ter outros arquivos.
 Type: files; Name: "{app}\*.dll"
 Type: files; Name: "{app}\*.pri"
+; Até a 0.1.2, o atalho ficava fora da pasta SharkApps.
+Type: files; Name: "{userprograms}\SharkNVR.lnk"
 
 [Files]
 Source: "{#Pacotes}\x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{userprograms}\SharkNVR"; Filename: "{app}\SharkNVR.exe"
+Name: "{userprograms}\SharkApps\SharkNVR"; Filename: "{app}\SharkNVR.exe"
 Name: "{userdesktop}\SharkNVR"; Filename: "{app}\SharkNVR.exe"; Tasks: area
+
+; Fica quando ainda há outro app nela.
+[UninstallDelete]
+Type: dirifempty; Name: "{userprograms}\SharkApps"
 
 [Run]
 Filename: "{app}\SharkNVR.exe"; Description: "Abrir o SharkNVR"; Flags: nowait postinstall skipifsilent
