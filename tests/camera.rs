@@ -214,7 +214,8 @@ fn ver_gravar(so_programa: bool) {
         gravando |= matches!(a, Aviso::Gravando { manual: true, .. });
         vivo && gravando
     });
-    // A câmera caiu e voltou.
+    // A câmera caiu e voltou, com o arquivo novo já com algum vídeo.
+    sleep(Duration::from_millis(800));
     s.estado.lock().unwrap().derrubar = true;
     esperar(&recebe, |a| matches!(a, Aviso::Fase(Fase::Caiu(_))));
     esperar(&recebe, |a| matches!(a, Aviso::Fase(Fase::AoVivo)));
