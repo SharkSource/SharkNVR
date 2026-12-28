@@ -217,13 +217,13 @@ fn ver_gravar(so_programa: bool) {
     // Outra qualidade no meio da gravação: o arquivo é fechado e outro começa.
     sleep(Duration::from_millis(1500));
     sessao.qualidade(false);
-    esperar(&recebe, |a| matches!(a, Aviso::Salvou(_)));
-    // Os dois avisos vêm de threads diferentes, em qualquer ordem.
-    let (mut vivo, mut gravando) = (false, false);
+    // A imagem e o disco avisam de threads diferentes, em qualquer ordem: um só `esperar` para todos.
+    let (mut salvou, mut vivo, mut gravando) = (false, false, false);
     esperar(&recebe, |a| {
+        salvou |= matches!(a, Aviso::Salvou(_));
         vivo |= matches!(a, Aviso::Fase(Fase::AoVivo));
         gravando |= matches!(a, Aviso::Gravando { manual: true, .. });
-        vivo && gravando
+        salvou && vivo && gravando
     });
     // A câmera caiu e voltou, com o arquivo novo já com algum vídeo.
     sleep(Duration::from_millis(800));
