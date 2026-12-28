@@ -169,13 +169,20 @@ fn ver_gravar(so_programa: bool) {
     assert_eq!((m.largura, m.altura), (2304, 1296));
     assert!((12.0..18.0).contains(&m.quadros), "{m:?}");
 
-    // A imagem tem cor no meio e faixa preta em cima, porque a janela é mais alta que o vídeo.
+    // A imagem tem as cores certas e faixa preta em cima, porque a janela é mais alta que o vídeo.
     let (l, a, v) = tela.foto().unwrap();
     let ponto = |x: u32, y: u32| &v[((y * l + x) * 4) as usize..][..3];
     assert_eq!((l, a), (640, 480));
     assert_eq!(ponto(320, 10), [0, 0, 0]);
-    let cores: std::collections::HashSet<_> = (0..l).step_by(8).map(|x| ponto(x, 240).to_vec()).collect();
-    assert!(cores.len() > 8, "{} cores", cores.len());
+    // As seis faixas, perto da base, onde nada passa por cima: vermelha, verde, amarela, azul, rosa e ciano.
+    let faixas = [0b100, 0b010, 0b110, 0b001, 0b101, 0b011];
+    for (i, certa) in faixas.into_iter().enumerate() {
+        let c = ponto((2 * i as u32 + 1) * l / 12, 408);
+        for (canal, v) in c.iter().enumerate() {
+            let aceso = certa >> canal & 1 == 1;
+            assert!(if aceso { *v > 170 } else { *v < 70 }, "faixa {i}: {c:?}");
+        }
+    }
 
     sessao.foto(&opcoes);
     let Aviso::Foto(Ok(foto)) = esperar(&recebe, |a| matches!(a, Aviso::Foto(_))) else {
