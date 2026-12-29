@@ -1,10 +1,16 @@
 //! Abre duas câmeras simuladas, para usar o app sem as de verdade: `cargo run --example simulada`.
 
-#[path = "../tests/simulada/mod.rs"]
-#[allow(dead_code)]
-mod simulada;
-
+use nucleo::simulada::{self, Modelo};
 use std::{thread::sleep, time::Duration};
+
+const MODELO: Modelo = Modelo {
+    marca: "SharkNVR",
+    modelo: "Simulada",
+    alta: include_bytes!("../tests/simulada/alta.h264"),
+    baixa: include_bytes!("../tests/simulada/baixa.h264"),
+    movimento: None,
+    som: true,
+};
 
 fn main() {
     let v = [(12020, 10554), (12021, 10555)].map(|(o, r)| {
@@ -13,7 +19,7 @@ fn main() {
             simulada::USUARIO,
             simulada::SENHA
         );
-        simulada::Simulada::abrir(o, r).expect("portas em uso")
+        simulada::Simulada::abrir(o, r, MODELO).expect("portas em uso")
     });
     let (mut i, mut vistos) = (0, [0; 2]);
     loop {

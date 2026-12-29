@@ -35,6 +35,14 @@ jobs:
             target/pacotes/sharknvr-*.zip
             target/pacotes/sharknvr-*.exe
             target/pacotes/SHA256SUMS.txt
+      - name: Empacotar para a Microsoft Store
+        shell: pwsh
+        run: ./ferramentas/loja.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: loja
+          if-no-files-found: error
+          path: target/loja/*.msix
 
   instalar:
     needs: gerar
@@ -52,8 +60,31 @@ jobs:
         shell: pwsh
         run: ./ferramentas/testar-instalador.ps1 -Pacotes pacotes
 
+  loja:
+    needs: gerar
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: loja
+          path: loja
+      - name: Instalar, abrir e remover o pacote da loja
+        shell: pwsh
+        run: ./ferramentas/testar-loja.ps1 -Pacote (Get-Item loja\*.msix)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: janela-loja
+          if-no-files-found: ignore
+          retention-days: 3
+          path: loja.png
+
   publicar:
-    needs: instalar
+    needs: [instalar, loja]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

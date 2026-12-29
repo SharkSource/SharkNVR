@@ -1,6 +1,6 @@
 [package]
 name = "sharknvr"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2024"
 description = "Controle e gravação de câmeras de segurança, em Rust e WinUI 3"
 publish = false
@@ -31,6 +31,8 @@ url = "2"
 ureq = { version = "3.6", default-features = false }
 roxmltree = "0.20"
 sha1 = "0.10"
+# A senha da câmera de demonstração; veja src/simulada.rs
+md-5 = "0.10"
 base64 = "0.22"
 getrandom = "0.3"
 png = "0.18"
@@ -53,6 +55,7 @@ features = [
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Diagnostics_ToolHelp",
@@ -69,7 +72,6 @@ features = [
 
 [dev-dependencies]
 resvg = "0.51.0"
-md-5 = "0.10"
 
 # Leva o Windows App Runtime junto, só ao empacotar; veja build.rs
 [build-dependencies]

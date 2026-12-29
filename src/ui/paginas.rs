@@ -233,6 +233,15 @@ impl Janela {
                 .margin(Thickness::new(0.0, 8.0, 0.0, 0.0))
                 .keyed_children(botoes),
         ));
+        if c.qual.is_none() && !self.dados.cameras.iter().any(|x| x.demonstracao) {
+            v.push(keyed(
+                "demonstracao",
+                HyperlinkButton::new()
+                    .margin(Thickness::new(-12.0, 0.0, 0.0, 0.0))
+                    .on_click(ao(e, Acao::Demonstracao))
+                    .content("Conhecer o app com uma câmera de demonstração"),
+            ));
+        }
         rolagem_solta(
             StackPanel::new()
                 .spacing(12.0)
@@ -458,45 +467,51 @@ impl Janela {
 
         v.push(keyed("t-sobre", secao("Sobre")));
         let (instalado, estado) = (atualizacao::instalado(), &self.atualizacao);
-        v.push(keyed(
-            "sozinho",
-            ajuste(
-                desenho(glifo::ATUALIZAR),
-                "Atualizar sozinho",
-                atualizacao::explicacao(),
-                StackPanel::new()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(12.0)
-                    .children((
-                        texto(
-                            if d.atualizar && instalado {
-                                "Ligado"
-                            } else {
-                                "Desligado"
-                            },
-                            CORPO,
-                        ),
-                        ToggleSwitch::new()
-                            .is_on(d.atualizar && instalado)
-                            .is_enabled(instalado)
-                            .width(40.0)
-                            .min_width(0.0)
-                            .automation_name("Atualizar sozinho")
-                            .on_content("")
-                            .off_content("")
-                            .on_toggled(e.callback(|sim: bool| Message::Acao(Acao::AtualizarSozinho(sim)))),
-                    )),
-            ),
-        ));
+        if !atualizacao::da_loja() {
+            v.push(keyed(
+                "sozinho",
+                ajuste(
+                    desenho(glifo::ATUALIZAR),
+                    "Atualizar sozinho",
+                    atualizacao::explicacao(),
+                    StackPanel::new()
+                        .orientation(Orientation::Horizontal)
+                        .spacing(12.0)
+                        .children((
+                            texto(
+                                if d.atualizar && instalado {
+                                    "Ligado"
+                                } else {
+                                    "Desligado"
+                                },
+                                CORPO,
+                            ),
+                            ToggleSwitch::new()
+                                .is_on(d.atualizar && instalado)
+                                .is_enabled(instalado)
+                                .width(40.0)
+                                .min_width(0.0)
+                                .automation_name("Atualizar sozinho")
+                                .on_content("")
+                                .off_content("")
+                                .on_toggled(e.callback(|sim: bool| Message::Acao(Acao::AtualizarSozinho(sim)))),
+                        )),
+                ),
+            ));
+        }
         v.push(keyed(
             "sobre",
             ajuste(
                 marca(20.0),
                 concat!("SharkNVR ", env!("CARGO_PKG_VERSION")),
                 &estado.texto().unwrap_or_else(|| {
-                    "As imagens não saem da sua rede: o app só usa a internet para se atualizar. Sem vínculo com \
-                     fabricantes de câmeras."
-                        .into()
+                    if atualizacao::da_loja() {
+                        "As imagens não saem da sua rede. Sem vínculo com fabricantes de câmeras."
+                    } else {
+                        "As imagens não saem da sua rede: o app só usa a internet para se atualizar. Sem vínculo com \
+                         fabricantes de câmeras."
+                    }
+                    .into()
                 }),
                 Button::new()
                     .is_enabled(!estado.ocupado())

@@ -8,6 +8,7 @@ pub mod gravacoes;
 pub mod onvif;
 pub mod player;
 pub mod relogio;
+pub mod simulada;
 
 use std::io;
 use std::sync::{Mutex, MutexGuard};

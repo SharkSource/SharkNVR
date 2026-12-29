@@ -44,7 +44,8 @@ atualização* abre a página de download.
    com um nome como Conta da câmera.
 2. No SharkNVR, escolha a câmera encontrada na rede e digite esse usuário e essa senha.
 
-Para pôr mais uma, use Adicionar câmera, em Ajustes.
+Para pôr mais uma, use Adicionar câmera, em Ajustes. Sem câmera por perto, *Conhecer o app com uma câmera de
+demonstração* mostra tudo funcionando com um vídeo desenhado, que o próprio app faz.
 
 A senha e as configurações ficam só no seu computador, em `%LOCALAPPDATA%\SharkNVR`, com a senha cifrada pelo Windows.
 O app fala com a câmera por RTSP e ONVIF, na rede local, e as imagens não saem dela. Para se atualizar, ele pergunta ao

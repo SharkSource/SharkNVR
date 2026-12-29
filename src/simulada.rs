@@ -1,19 +1,52 @@
-//! Uma MC510 de mentira: ONVIF e RTSP com as mesmas respostas da câmera de verdade no que o app usa.
+//! Uma câmera de mentira, com as respostas ONVIF e RTSP que o app usa. É a câmera de demonstração, para quem
+//! ainda não tem uma, e a dos testes. Só atende este computador.
 
+use crate::onvif::Acesso;
+use crate::relogio::{Data, agora};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use md5::Md5;
-use nucleo::onvif::Acesso;
 use sha1::{Digest, Sha1};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 pub const USUARIO: &str = "casa";
 pub const SENHA: &str = "segredo & <123>";
-const REINO: &str = "MERCUSYS IP-Camera";
+const REINO: &str = "IP Camera";
 const QUADROS: u32 = 15;
+
+/// O que muda entre a câmera de demonstração e a dos testes.
+#[derive(Clone, Copy)]
+pub struct Modelo {
+    pub marca: &'static str,
+    pub modelo: &'static str,
+    pub alta: &'static [u8],
+    pub baixa: &'static [u8],
+    /// Os quadros do vídeo em que algo se move, para o aviso de movimento.
+    pub movimento: Option<(usize, usize)>,
+    pub som: bool,
+}
+
+const DEMONSTRACAO: Modelo = Modelo {
+    marca: "SharkNVR",
+    modelo: "Demonstração",
+    alta: include_bytes!("demonstracao/alta.h264"),
+    baixa: include_bytes!("demonstracao/baixa.h264"),
+    movimento: Some((90, 180)),
+    som: false,
+};
+
+/// Liga a câmera de demonstração, uma vez por processo, nas portas que o Windows escolher.
+pub fn demonstracao() -> io::Result<Acesso> {
+    static ABERTA: OnceLock<Simulada> = OnceLock::new();
+    if let Some(s) = ABERTA.get() {
+        return Ok(s.acesso());
+    }
+    let s = Simulada::abrir(0, 0, DEMONSTRACAO)?;
+    Ok(ABERTA.get_or_init(|| s).acesso())
+}
 
 #[derive(Default)]
 pub struct Estado {
@@ -23,7 +56,7 @@ pub struct Estado {
     pub brilho: f64,
     /// Em kbps.
     pub taxa: u32,
-    /// Aceita o pedido e não troca a taxa, como a MC510.
+    /// Aceita o pedido e não troca a taxa, como algumas câmeras.
     pub teimosa: bool,
     pub movimento: bool,
     avisado: bool,
@@ -39,11 +72,12 @@ pub struct Simulada {
     pub estado: Arc<Mutex<Estado>>,
     pub onvif: u16,
     pub rtsp: u16,
+    modelo: Modelo,
 }
 
 impl Simulada {
     /// Portas zero: as que o Windows escolher.
-    pub fn abrir(onvif: u16, rtsp: u16) -> io::Result<Self> {
+    pub fn abrir(onvif: u16, rtsp: u16, modelo: Modelo) -> io::Result<Self> {
         let (o, r) = (
             TcpListener::bind(("127.0.0.1", onvif))?,
             TcpListener::bind(("127.0.0.1", rtsp))?,
@@ -57,6 +91,7 @@ impl Simulada {
             })),
             onvif: o.local_addr()?.port(),
             rtsp: r.local_addr()?.port(),
+            modelo,
         };
         let c = s.clone();
         thread::spawn(move || {
@@ -70,13 +105,17 @@ impl Simulada {
             for f in r.incoming().flatten() {
                 let c = c.clone();
                 thread::spawn(move || {
-                    c.estado.lock().unwrap().conexoes += 1;
+                    c.estado().conexoes += 1;
                     _ = c.video(f);
-                    c.estado.lock().unwrap().conexoes -= 1;
+                    c.estado().conexoes -= 1;
                 });
             }
         });
         Ok(s)
+    }
+
+    fn estado(&self) -> MutexGuard<'_, Estado> {
+        crate::trancar(&self.estado)
     }
 
     pub fn acesso(&self) -> Acesso {
@@ -97,9 +136,15 @@ impl Simulada {
         let n = campo(&cabecalhos, "content-length")
             .and_then(|n| n.parse().ok())
             .unwrap_or(0);
+        // Qualquer programa deste computador pode chamar esta porta.
+        if n > 64 * 1024 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         let mut corpo = vec![0; n];
         l.read_exact(&mut corpo)?;
-        let (status, r) = self.responder(&String::from_utf8_lossy(&corpo));
+        let (status, r) = self
+            .responder(&String::from_utf8_lossy(&corpo))
+            .unwrap_or(("400 Bad Request", "<SOAP-ENV:Fault/>".into()));
         let r = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><SOAP-ENV:Envelope \
              xmlns:SOAP-ENV=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tt=\"http://www.onvif.org/ver10/schema\" \
@@ -115,25 +160,20 @@ impl Simulada {
         )
     }
 
-    fn responder(&self, xml: &str) -> (&'static str, String) {
+    /// `None` para um pedido que não faz sentido.
+    fn responder(&self, xml: &str) -> Option<(&'static str, String)> {
         const CERTO: &str = "200 OK";
-        let d = roxmltree::Document::parse(xml).unwrap();
+        let d = roxmltree::Document::parse(xml).ok()?;
         let achar = |nome: &str| d.descendants().find(|n| n.tag_name().name() == nome);
         let texto = |nome: &str| achar(nome).and_then(|n| n.text()).unwrap_or_default().to_string();
-        let corpo = achar("Body").unwrap();
-        let nome = corpo
-            .children()
-            .find(|n| n.is_element())
-            .unwrap()
-            .tag_name()
-            .name()
-            .to_string();
+        let corpo = achar("Body")?;
+        let nome = corpo.children().find(|n| n.is_element())?.tag_name().name().to_string();
         let onde = format!("http://10.9.9.9:{}/onvif/service", self.onvif);
         match nome.as_str() {
             "GetSystemDateAndTime" => {
                 // Dez minutos adiantada: quem não acertar a hora é recusado.
-                let h = nucleo::relogio::Data::de_segundos(nucleo::relogio::agora() + 600);
-                return (
+                let h = Data::de_segundos(agora() + 600);
+                return Some((
                     CERTO,
                     format!(
                         "<tds:GetSystemDateAndTimeResponse><tt:UTCDateTime><tt:Time><tt:Hour>{}</tt:Hour>\
@@ -142,12 +182,12 @@ impl Simulada {
                          </tds:GetSystemDateAndTimeResponse>",
                         h.hora, h.minuto, h.segundo, h.ano, h.mes, h.dia
                     ),
-                );
+                ));
             }
             "GetCapabilities" => {
                 let s = |n: &str| format!("<tt:{n}><tt:XAddr>{onde}</tt:XAddr></tt:{n}>");
                 let v = ["Device", "Events", "Imaging", "Media", "PTZ"].map(s).concat();
-                return (CERTO, format!("<tds:Capabilities>{v}</tds:Capabilities>"));
+                return Some((CERTO, format!("<tds:Capabilities>{v}</tds:Capabilities>")));
             }
             _ => {}
         }
@@ -157,27 +197,29 @@ impl Simulada {
         h.update(&unico);
         h.update(&criado);
         h.update(SENHA);
-        let agora = nucleo::relogio::agora() + 600;
-        let perto = (agora - 30..agora + 30).any(|s| nucleo::relogio::Data::de_segundos(s).iso() == criado);
+        let agora = agora() + 600;
+        let perto = (agora - 30..agora + 30).any(|s| Data::de_segundos(s).iso() == criado);
         if !perto || texto("Username") != USUARIO || texto("Password") != BASE64_STANDARD.encode(h.finalize()) {
-            self.estado.lock().unwrap().recusas += 1;
-            return (
+            self.estado().recusas += 1;
+            return Some((
                 "400 Bad Request",
                 "<SOAP-ENV:Fault><SOAP-ENV:Code><SOAP-ENV:Value>SOAP-ENV:Sender</SOAP-ENV:Value><SOAP-ENV:Subcode>\
                  <SOAP-ENV:Value>ter:NotAuthorized</SOAP-ENV:Value></SOAP-ENV:Subcode></SOAP-ENV:Code>\
                  <SOAP-ENV:Reason><SOAP-ENV:Text>Authority failure</SOAP-ENV:Text></SOAP-ENV:Reason></SOAP-ENV:Fault>"
                     .into(),
-            );
+            ));
         }
         if nome == "PullMessages" {
-            return (CERTO, self.avisos());
+            return Some((CERTO, self.avisos()));
         }
-        let mut e = self.estado.lock().unwrap();
+        let mut e = self.estado();
         let mut detalhe = String::new();
         let r = match nome.as_str() {
-            "GetDeviceInformation" => "<x:Manufacturer>tp-link</x:Manufacturer><x:Model>Tapo MC510</x:Model>\
-                <x:FirmwareVersion>1.0.0 Simulada</x:FirmwareVersion><x:SerialNumber>0000</x:SerialNumber>"
-                .to_string(),
+            "GetDeviceInformation" => format!(
+                "<x:Manufacturer>{}</x:Manufacturer><x:Model>{}</x:Model>\
+                 <x:FirmwareVersion>1.0.0 Simulada</x:FirmwareVersion><x:SerialNumber>0000</x:SerialNumber>",
+                self.modelo.marca, self.modelo.modelo
+            ),
             "GetProfiles" => "<x:Profiles token=\"profile_1\"><tt:VideoSourceConfiguration token=\"vsconf\">\
                 <tt:SourceToken>raw_vs1</tt:SourceToken></tt:VideoSourceConfiguration>\
                 <tt:VideoEncoderConfiguration token=\"main\"/></x:Profiles>\
@@ -190,8 +232,8 @@ impl Simulada {
                 .map(|(i, n)| format!("<x:Preset token=\"{i}\"><tt:Name>{n}</tt:Name></x:Preset>"))
                 .collect(),
             "ContinuousMove" => {
-                let p = achar("PanTilt").unwrap();
-                detalhe = format!(" {} {}", p.attribute("x").unwrap(), p.attribute("y").unwrap());
+                let p = achar("PanTilt")?;
+                detalhe = format!(" {} {}", p.attribute("x")?, p.attribute("y")?);
                 String::new()
             }
             "SetPreset" => {
@@ -215,7 +257,7 @@ impl Simulada {
                 .map(|n| format!("<tt:{n}><tt:Min>0</tt:Min><tt:Max>100</tt:Max></tt:{n}>"))
                 .concat(),
             "SetImagingSettings" => {
-                e.brilho = texto("Brightness").parse().unwrap();
+                e.brilho = texto("Brightness").parse().ok()?;
                 String::new()
             }
             "GetVideoEncoderConfiguration" => format!(
@@ -230,9 +272,12 @@ impl Simulada {
                 .to_string(),
             "SetVideoEncoderConfiguration" => {
                 // O que não é a taxa tem de voltar como estava.
-                assert_eq!((texto("Width"), texto("FrameRateLimit")), ("2304".into(), "30".into()));
-                assert_eq!(achar("Configuration").unwrap().attribute("token"), Some("main"));
-                let pedida = texto("BitrateLimit").parse().unwrap();
+                if (texto("Width"), texto("FrameRateLimit")) != ("2304".into(), "30".into())
+                    || achar("Configuration")?.attribute("token") != Some("main")
+                {
+                    return None;
+                }
+                let pedida = texto("BitrateLimit").parse().ok()?;
                 if !e.teimosa {
                     e.taxa = pedida;
                 }
@@ -245,13 +290,13 @@ impl Simulada {
             _ => String::new(),
         };
         e.pedidos.push(format!("{nome}{detalhe}"));
-        (CERTO, format!("<x:{nome}Response>{r}</x:{nome}Response>"))
+        Some((CERTO, format!("<x:{nome}Response>{r}</x:{nome}Response>")))
     }
 
     fn avisos(&self) -> String {
         let ate = Instant::now() + Duration::from_secs(5);
         loop {
-            let mut e = self.estado.lock().unwrap();
+            let mut e = self.estado();
             if e.movimento != e.avisado {
                 e.avisado = e.movimento;
                 return format!(
@@ -288,7 +333,7 @@ impl Simulada {
             }
             if !autorizado(campo(&cabecalhos, "authorization"), metodo, unico) {
                 if campo(&cabecalhos, "authorization").is_some() {
-                    self.estado.lock().unwrap().recusas += 1;
+                    self.estado().recusas += 1;
                 }
                 responder(
                     "401 Unauthorized",
@@ -302,7 +347,7 @@ impl Simulada {
             match metodo {
                 "DESCRIBE" => {
                     alta = url.contains("stream1");
-                    let sdp = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Session streamed by \"MERCUSYS RTSP Server\"\r\n\
+                    let sdp = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=SharkNVR\r\n\
                                t=0 0\r\nm=video 0 RTP/AVP 96\r\nc=IN IP4 0.0.0.0\r\na=control:track1\r\n\
                                a=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1\r\nm=audio 0 RTP/AVP 8\r\n\
                                a=rtpmap:8 PCMA/8000\r\na=control:track2\r\n";
@@ -330,12 +375,7 @@ impl Simulada {
     }
 
     fn transmitir(&self, mut f: TcpStream, l: BufReader<TcpStream>, alta: bool) -> io::Result<()> {
-        let video: &[u8] = if alta {
-            include_bytes!("alta.h264")
-        } else {
-            include_bytes!("baixa.h264")
-        };
-        let quadros = quadros(video);
+        let quadros = quadros(if alta { self.modelo.alta } else { self.modelo.baixa });
         // Durante o vídeo, só importa o pedido para encerrar.
         let saida = f.try_clone()?;
         thread::spawn(move || {
@@ -366,8 +406,14 @@ impl Simulada {
         };
         let comeco = Instant::now();
         for i in 0u32.. {
-            if std::mem::take(&mut self.estado.lock().unwrap().derrubar) {
-                return f.shutdown(std::net::Shutdown::Both);
+            {
+                let mut e = self.estado();
+                if std::mem::take(&mut e.derrubar) {
+                    return f.shutdown(std::net::Shutdown::Both);
+                }
+                if let Some((de, ate)) = self.modelo.movimento {
+                    e.movimento = (de..ate).contains(&(i as usize % quadros.len()));
+                }
             }
             let marca = 90_000 / QUADROS * i;
             let q = &quadros[i as usize % quadros.len()];
@@ -388,11 +434,13 @@ impl Simulada {
                     pacote(&mut f, 0, 96, fim && ultimo, marca, &[&fu, p])?;
                 }
             }
-            // Um tom baixo de 400 Hz, em lei A.
+            // Um tom baixo de 400 Hz, em lei A, ou silêncio.
             let n = 8000 / QUADROS;
             let som: Vec<u8> = (0..n)
                 .map(|k| {
-                    if ((i * n + k) / 10).is_multiple_of(2) {
+                    if !self.modelo.som {
+                        0xD5
+                    } else if ((i * n + k) / 10).is_multiple_of(2) {
                         0xC5
                     } else {
                         0x45
@@ -411,8 +459,12 @@ fn pedido(l: &mut impl BufRead) -> io::Result<(String, Vec<String>)> {
     let mut v = Vec::new();
     loop {
         let mut s = String::new();
-        if l.read_line(&mut s)? == 0 {
+        if l.by_ref().take(8193).read_line(&mut s)? == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        // Sem fim, um pedido encheria a memória.
+        if s.len() > 8192 || v.len() > 100 {
+            return Err(io::ErrorKind::InvalidData.into());
         }
         let s = s.trim_end().to_string();
         if s.is_empty() {

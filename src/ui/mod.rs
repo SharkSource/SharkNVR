@@ -14,6 +14,7 @@ use nucleo::dados::{Camera, Cor, Dados, Tema, endereco};
 use nucleo::gravacoes::{self, Arquivo, Tipo};
 use nucleo::onvif::{Acesso, Falha, Posicao};
 use nucleo::player::{Aviso, Fase, Realce, Sessao, Tela};
+use nucleo::simulada;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -69,6 +70,7 @@ pub enum Acao {
     Procurar,
     Usar(String),
     Conectar,
+    Demonstracao,
     Adicionar,
     /// Abre os dados da conexão, com os atuais preenchidos.
     Rever(usize),
@@ -579,6 +581,7 @@ impl Janela {
                 }
             }
             Acao::Conectar => self.conectar(context),
+            Acao::Demonstracao => self.demonstrar(context),
             Acao::Adicionar => {
                 self.ir(Pagina::AoVivo, context);
                 self.rever(None, context);
@@ -885,6 +888,27 @@ impl Janela {
                 return;
             }
         };
+        self.guardar_camera(qual, camera, context);
+    }
+
+    /// Para conhecer o app sem ter uma câmera, ou antes de configurar a sua.
+    fn demonstrar(&mut self, context: &ComponentContext<Self>) {
+        let nova = simulada::demonstracao().and_then(|a| Camera::nova("Demonstração".into(), &a));
+        match nova {
+            Ok(mut camera) => {
+                camera.demonstracao = true;
+                self.guardar_camera(None, camera, context);
+            }
+            Err(_) => {
+                if let Some(c) = &mut self.conexao {
+                    c.erro = Some("Não foi possível abrir a câmera de demonstração.");
+                }
+            }
+        }
+    }
+
+    /// Põe a câmera na janela e nos dados, no lugar de outra ou no fim.
+    fn guardar_camera(&mut self, qual: Option<usize>, camera: Camera, context: &ComponentContext<Self>) {
         self.conexao = None;
         self.digitando.set(false);
         let i = qual.unwrap_or(self.dados.cameras.len());

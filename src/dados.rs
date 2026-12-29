@@ -53,6 +53,9 @@ pub struct Camera {
     /// Já se viu que ela não troca a taxa de vídeo, embora diga que sim.
     #[serde(default)]
     pub taxa_fixa: bool,
+    /// É a de demonstração, que o próprio app faz; veja `simulada.rs`.
+    #[serde(default)]
+    pub demonstracao: bool,
 }
 
 const SEM_NOME: &str = "Câmera";
@@ -145,6 +148,7 @@ impl Camera {
             porta_rtsp: a.porta_rtsp,
             posicoes: BTreeMap::new(),
             taxa_fixa: false,
+            demonstracao: false,
         })
     }
 
@@ -167,6 +171,10 @@ impl Camera {
 
     /// `None` se a senha foi cifrada por outra conta ou em outro computador.
     pub fn acesso(&self) -> Option<Acesso> {
+        // A de demonstração muda de portas a cada abertura do app.
+        if self.demonstracao {
+            return crate::simulada::demonstracao().ok();
+        }
         let senha = cifrar(&BASE64_STANDARD.decode(&self.senha).ok()?, false).ok()?;
         Some(Acesso {
             host: self.host.clone(),
@@ -401,6 +409,7 @@ mod testes {
             porta_rtsp: 1,
             posicoes: BTreeMap::new(),
             taxa_fixa: false,
+            demonstracao: false,
         };
         let d = Dados {
             cameras: vec![c("Sala"), c("sala 2"), c("Rua: portão.")],

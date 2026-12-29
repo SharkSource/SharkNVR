@@ -1,12 +1,10 @@
 //! O app inteiro, menos a janela, contra a câmera simulada.
 
-mod simulada;
-
 use nucleo::controle::{Controle, Ordem, Resposta};
 use nucleo::gravacoes::{self, Tipo};
 use nucleo::onvif::{Cliente, Falha};
 use nucleo::player::{Aviso, Fase, Opcoes, Realce, Sessao, Tela};
-use simulada::Simulada;
+use nucleo::simulada::{Modelo, Simulada};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -14,6 +12,15 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 const PRAZO: Duration = Duration::from_secs(10);
+/// Apresenta-se como a câmera em que o app foi testado.
+const MODELO: Modelo = Modelo {
+    marca: "tp-link",
+    modelo: "Tapo MC510",
+    alta: include_bytes!("simulada/alta.h264"),
+    baixa: include_bytes!("simulada/baixa.h264"),
+    movimento: None,
+    som: true,
+};
 
 fn esperar<T: std::fmt::Debug>(r: &Receiver<T>, mut certo: impl FnMut(&T) -> bool) -> T {
     let ate = Instant::now() + PRAZO;
@@ -33,7 +40,7 @@ fn pasta(nome: &str) -> PathBuf {
 
 #[test]
 fn comandos() {
-    let s = Simulada::abrir(0, 0).unwrap();
+    let s = Simulada::abrir(0, 0, MODELO).unwrap();
     let c = Cliente::conectar(&s.acesso()).unwrap();
     let f = c.ficha().unwrap();
     assert_eq!((f.marca.as_str(), f.modelo.as_str()), ("Mercusys", "MC510"));
@@ -59,7 +66,7 @@ fn comandos() {
 
 #[test]
 fn taxa_que_a_camera_nao_troca() {
-    let s = Simulada::abrir(0, 0).unwrap();
+    let s = Simulada::abrir(0, 0, MODELO).unwrap();
     let (envia, recebe) = channel();
     let envia = Mutex::new(envia);
     let c = Controle::novo(s.acesso(), move |r| _ = envia.lock().unwrap().send(r));
@@ -73,7 +80,7 @@ fn taxa_que_a_camera_nao_troca() {
 
 #[test]
 fn senha_errada_nao_insiste() {
-    let s = Simulada::abrir(0, 0).unwrap();
+    let s = Simulada::abrir(0, 0, MODELO).unwrap();
     let mut a = s.acesso();
     a.senha = "outra".into();
     assert!(matches!(Cliente::conectar(&a), Err(Falha::Senha)));
@@ -102,7 +109,7 @@ fn senha_errada_nao_insiste() {
 
 #[test]
 fn a_camera_para_sozinha() {
-    let s = Simulada::abrir(0, 0).unwrap();
+    let s = Simulada::abrir(0, 0, MODELO).unwrap();
     let (envia, recebe) = channel();
     let envia = Mutex::new(envia);
     let c = Controle::novo(s.acesso(), move |r| _ = envia.lock().unwrap().send(r));
@@ -146,7 +153,7 @@ fn ver_sem_placa_de_video() {
 }
 
 fn ver_gravar(so_programa: bool) {
-    let s = Simulada::abrir(0, 0).unwrap();
+    let s = Simulada::abrir(0, 0, MODELO).unwrap();
     let pasta = pasta(if so_programa { "sem-placa" } else { "ver" });
     let (envia, recebe) = channel();
     let envia = Mutex::new(envia);
@@ -244,4 +251,36 @@ fn ver_gravar(so_programa: bool) {
     } else {
         println!("{}", pasta.display());
     }
+}
+
+/// A de demonstração precisa funcionar em qualquer PC: é com ela que o app é conhecido e avaliado na loja.
+#[test]
+fn camera_de_demonstracao() {
+    let a = nucleo::simulada::demonstracao().unwrap();
+    assert!(nucleo::simulada::demonstracao().unwrap() == a);
+    let c = Cliente::conectar(&a).unwrap();
+    assert_eq!(c.ficha().unwrap().modelo, "Demonstração");
+    assert_eq!(c.posicoes().unwrap().len(), 2);
+}
+
+/// Outro programa deste PC pode mandar qualquer coisa à porta dela, e o app não pode cair por isso.
+#[test]
+fn pedidos_estragados_nao_derrubam() {
+    use std::io::{Read, Write};
+    let s = Simulada::abrir(0, 0, MODELO).unwrap();
+    for corpo in [
+        "",
+        "<a",
+        "<a/>",
+        "<Body/>",
+        "<Body>x</Body>",
+        "<Body><GetProfiles/></Body>",
+    ] {
+        let mut f = std::net::TcpStream::connect(("127.0.0.1", s.onvif)).unwrap();
+        write!(f, "POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n{corpo}", corpo.len()).unwrap();
+        let mut r = String::new();
+        f.read_to_string(&mut r).unwrap();
+        assert!(r.starts_with("HTTP/1.1 400"), "{corpo}: {r}");
+    }
+    assert!(Cliente::conectar(&s.acesso()).is_ok());
 }
