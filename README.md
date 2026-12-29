@@ -6,7 +6,7 @@
 </h1>
 
 App para Windows que mostra, move e grava câmeras de segurança, uma ou várias lado a lado. Feito em Rust, com WinUI 3 e
-Fluent Design. Fala só com a câmera, na sua rede: **sem nuvem e sem acesso à internet**.
+Fluent Design. Fala com a câmera direto, na sua rede: **sem nuvem**. A internet só é usada para o app se atualizar.
 
 **[Baixar a versão mais recente](https://github.com/SharkSource/SharkNVR/releases/latest)**
 
@@ -18,6 +18,10 @@ Fluent Design. Fala só com a câmera, na sua rede: **sem nuvem e sem acesso à 
 
 Feito para o Windows 11 de 64 bits. No Windows 10 (1809 ou mais novo) deve abrir, mas não foi testado. O programa não
 tem assinatura digital, então o Windows pode exibir um aviso na primeira vez. As somas SHA-256 acompanham cada versão.
+
+O app se atualiza sozinho: procura a versão nova no GitHub uma vez por dia, confere a soma do que baixou e instala
+quando está fechado. Dá para desligar em *Ajustes*. A cópia do zip não se atualiza sozinha; lá, o botão *Procurar
+atualização* abre a página de download.
 
 ## O que faz
 
@@ -43,7 +47,8 @@ tem assinatura digital, então o Windows pode exibir um aviso na primeira vez. A
 Para pôr mais uma, use Adicionar câmera, em Ajustes.
 
 A senha e as configurações ficam só no seu computador, em `%LOCALAPPDATA%\SharkNVR`, com a senha cifrada pelo Windows.
-O app fala com a câmera por RTSP e ONVIF, na rede local.
+O app fala com a câmera por RTSP e ONVIF, na rede local, e as imagens não saem dela. Para se atualizar, ele pergunta ao
+GitHub qual é a versão mais recente e baixa o instalador; dá para desligar em *Ajustes*.
 
 ## Limites
 

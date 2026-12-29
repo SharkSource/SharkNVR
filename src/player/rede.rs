@@ -8,6 +8,7 @@ use retina::client::{
     TcpTransportOptions, Transport,
 };
 use retina::codec::{CodecItem, FrameFormat, ParametersRef};
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -27,12 +28,34 @@ pub enum Fim {
 
 impl From<retina::Error> for Fim {
     fn from(e: retina::Error) -> Self {
-        if e.status_code() == Some(401) {
-            return Self::Senha;
+        match e.status_code() {
+            Some(401) => Self::Senha,
+            Some(404) => Self::Caiu("a câmera não tem este vídeo".into()),
+            Some(n) => Self::Caiu(format!("a câmera respondeu com o erro {n}")),
+            None => Self::Caiu(motivo(&e.to_string())),
         }
-        // O resto do texto são detalhes da conexão.
-        Self::Caiu(e.to_string().lines().next().unwrap_or_default().to_string())
     }
+}
+
+/// A biblioteca só mostra o texto do erro, em inglês, com o código do Windows no fim da primeira linha.
+fn motivo(texto: &str) -> String {
+    let t = texto.lines().next().unwrap_or_default();
+    let codigo = t
+        .rsplit_once("(os error ")
+        .and_then(|x| x.1.trim_end_matches(')').parse().ok());
+    if let Some(n) = codigo {
+        return crate::em_palavras(&io::Error::from_raw_os_error(n)).into();
+    }
+    if t == "Timeout" {
+        return "tempo esgotado".into();
+    }
+    if ["Unable to connect", "Error reading", "Error writing"]
+        .iter()
+        .any(|c| t.starts_with(c))
+    {
+        return "a conexão caiu".into();
+    }
+    format!("o vídeo chegou com defeito: {t}")
 }
 
 impl From<tokio::time::error::Elapsed> for Fim {
@@ -166,6 +189,20 @@ fn lei_mu(b: u8) -> i16 {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn erros_em_portugues() {
+        for (t, certo) in [
+            (
+                "Unable to connect to RTSP server: Recusada. (os error 10061)",
+                "a conexão foi recusada",
+            ),
+            ("Error reading from RTSP peer: end of file\n\nconn: x", "a conexão caiu"),
+            ("Timeout", "tempo esgotado"),
+        ] {
+            assert_eq!(motivo(t), certo, "{t}");
+        }
+    }
 
     #[test]
     fn g711() {

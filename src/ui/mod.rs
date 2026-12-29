@@ -8,6 +8,7 @@ mod tema;
 
 use crate::{cor, roda, sistema};
 use nucleo::achar::{self, Achada};
+use nucleo::atualizacao;
 use nucleo::controle::{Controle, Ordem, Pronta, Resposta};
 use nucleo::dados::{Camera, Cor, Dados, Tema, endereco};
 use nucleo::gravacoes::{self, Arquivo, Tipo};
@@ -30,7 +31,7 @@ const RITMO: Duration = Duration::from_secs(1);
 /// Em tela cheia, quanto os controles ficam depois que o mouse para.
 const PARADO: Duration = Duration::from_secs(3);
 const AVISO: Duration = Duration::from_secs(6);
-/// Depois do último toque em um ajuste da imagem, ele é enviado.
+/// Depois do último toque em um controle deslizante, o valor é enviado ou gravado.
 const ASSENTAR: Duration = Duration::from_millis(300);
 /// O botão apertado repete o pedido mais rápido que isto; soltou, a câmera para.
 const PRAZO_DO_BOTAO: Duration = Duration::from_millis(350);
@@ -114,6 +115,9 @@ pub enum Acao {
     // Ajustes.
     EscolherPasta,
     GravarMovimento(bool),
+    AtualizarSozinho(bool),
+    /// O botão da atualização, que procura, baixa ou abre a página.
+    Atualizar,
     Limite(u32),
     Tema(Tema),
     Cor(Cor),
@@ -137,10 +141,13 @@ pub enum Message {
     Arquivos(Vec<Arquivo>),
     Pasta(Option<PathBuf>),
     Apagou(bool),
+    Atualizacao(atualizacao::Estado),
     Tique,
     /// O tema já foi trocado por um instante, e pode voltar.
     Repintou,
     EnviarImagem(u64),
+    /// Os controles deslizantes pararam: agora a escolha vai para o disco.
+    Guardar,
     Mexeu,
     Esconder,
     SumirAviso,
@@ -255,6 +262,7 @@ pub struct Janela {
     /// A conexão da câmera que está sob o mouse.
     sobre: Rc<Cell<Option<u64>>>,
     envio_da_imagem: Option<ComponentTimer>,
+    a_guardar: Option<ComponentTimer>,
     relogio: Option<ComponentTimer>,
 
     /// Muda a cada vez que o painel de vídeo é criado.
@@ -283,6 +291,7 @@ pub struct Janela {
 
     pergunta: Option<Pergunta>,
     aviso: Option<(InfoBarSeverity, String)>,
+    atualizacao: atualizacao::Estado,
     sumico: Option<ComponentTimer>,
 }
 
@@ -306,6 +315,7 @@ impl Component for Janela {
             seta: Rc::default(),
             sobre: Rc::default(),
             envio_da_imagem: None,
+            a_guardar: None,
             relogio: None,
             montagem: 0,
             foco: ElementRef::new(),
@@ -324,6 +334,7 @@ impl Component for Janela {
             versao: 0,
             pergunta: None,
             aviso: None,
+            atualizacao: atualizacao::Estado::default(),
             sumico: None,
         };
         if let Err(e) = cor::pintar(j.dados.cor == Cor::Shark) {
@@ -346,6 +357,7 @@ impl Component for Janela {
     fn update(&mut self, m: Message, context: &ComponentContext<Self>) {
         match m {
             Message::Nada => {}
+            Message::Atualizacao(e) => self.atualizacao = e,
             Message::Pronta(j) => self.janela = j,
             Message::Tamanho(l, a) => self.tamanho = (l, a),
             Message::Esquema(e) => self.esquema = e,
@@ -429,6 +441,7 @@ impl Component for Janela {
                     v.mandar(Ordem::Imagem(p.imagem));
                 }
             }
+            Message::Guardar => self.guardar(context),
             Message::Mexeu => {
                 self.controles = true;
                 self.parado = self.cheia.then(|| context.set_timeout(PARADO, Message::Esconder));
@@ -599,7 +612,7 @@ impl Janela {
             Acao::Parar => self.mandar(Ordem::Parar),
             Acao::Velocidade(v) => {
                 if (v - self.dados.velocidade).abs() > 0.01 {
-                    self.mudar_dados(|d| d.velocidade = v.clamp(0.1, 1.0), context);
+                    self.deslizar(|d| d.velocidade = v.clamp(0.1, 1.0), context);
                 }
             }
             Acao::IrPara(id) => self.mandar(Ordem::Ir(id)),
@@ -639,7 +652,7 @@ impl Janela {
             }
             Acao::Volume(v) => {
                 if (v - self.dados.volume).abs() > 0.004 {
-                    self.mudar_dados(|d| (d.volume, d.mudo) = (v.clamp(0.0, 1.0), false), context);
+                    self.deslizar(|d| (d.volume, d.mudo) = (v.clamp(0.0, 1.0), false), context);
                     self.acertar_volume();
                 }
             }
@@ -702,6 +715,17 @@ impl Janela {
             Acao::EscolherPasta => {
                 let j = self.janela;
                 context.spawn_background(move |_| Message::Pasta(sistema::escolher_pasta(j)));
+            }
+            Acao::AtualizarSozinho(sim) => {
+                if sim != self.dados.atualizar {
+                    self.mudar_dados(|d| d.atualizar = sim, context);
+                }
+            }
+            Acao::Atualizar => {
+                let c = context.completion();
+                self.atualizacao = self
+                    .atualizacao
+                    .agir(move |e| _ = c.clone().complete(Message::Atualizacao(e)));
             }
             Acao::GravarMovimento(sim) => {
                 if sim != self.dados.gravar_movimento {
@@ -1148,6 +1172,17 @@ impl Janela {
 
     fn mudar_dados(&mut self, f: impl FnOnce(&mut Dados), context: &ComponentContext<Self>) {
         f(Rc::make_mut(&mut self.dados));
+        self.guardar(context);
+    }
+
+    /// Como `mudar_dados`, para o que muda muitas vezes por segundo: só o último valor é gravado.
+    fn deslizar(&mut self, f: impl FnOnce(&mut Dados), context: &ComponentContext<Self>) {
+        f(Rc::make_mut(&mut self.dados));
+        self.a_guardar = Some(context.set_timeout(ASSENTAR, Message::Guardar));
+    }
+
+    fn guardar(&mut self, context: &ComponentContext<Self>) {
+        self.a_guardar = None;
         if let Err(e) = self.dados.guardar() {
             let t = format!("Não foi possível guardar as suas escolhas: {e}");
             self.avisar(InfoBarSeverity::Warning, t, context);

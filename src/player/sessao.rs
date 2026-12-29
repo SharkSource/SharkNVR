@@ -13,7 +13,7 @@ use crate::trancar;
 use retina::client::SessionGroup;
 use std::fs::{self, File};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -408,13 +408,30 @@ impl<'a> Imagem<'a> {
             Some(q) => self.tela.revelar(q).map_err(|e| e.message()),
             None => Err("ainda não há imagem".into()),
         };
-        let r = r.and_then(|(l, a, v)| salvar_png(&p, (l, a), v).map(|()| p).map_err(|e| e.to_string()));
+        let r = r.and_then(|(l, a, v)| salvar_png(p, (l, a), v).map_err(|e| e.to_string()));
         (self.ao)(Aviso::Foto(r));
     }
 }
 
-/// `v` vem em BGRA.
-fn salvar_png(p: &Path, (l, a): (u32, u32), mut v: Vec<u8>) -> io::Result<()> {
+/// Cria o arquivo sem trocar um que já exista: duas fotos no mesmo segundo têm o mesmo nome.
+fn criar(p: PathBuf) -> io::Result<(File, PathBuf)> {
+    let nome = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    for n in 1..100 {
+        let p = match n {
+            1 => p.clone(),
+            _ => p.with_file_name(format!("{nome} (parte {n}).png")),
+        };
+        match File::create_new(&p) {
+            Ok(f) => return Ok((f, p)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+/// `v` vem em BGRA. Devolve onde a foto ficou.
+fn salvar_png(p: PathBuf, (l, a): (u32, u32), mut v: Vec<u8>) -> io::Result<PathBuf> {
     let n = v.len() / 4;
     for i in 0..n {
         let (de, para) = (i * 4, i * 3);
@@ -425,12 +442,15 @@ fn salvar_png(p: &Path, (l, a): (u32, u32), mut v: Vec<u8>) -> io::Result<()> {
     if let Some(p) = p.parent() {
         fs::create_dir_all(p)?;
     }
-    let mut e = png::Encoder::new(io::BufWriter::new(File::create(p)?), l, a);
+    let (f, p) = criar(p)?;
+    let mut e = png::Encoder::new(io::BufWriter::new(f), l, a);
     e.set_color(png::ColorType::Rgb);
     e.set_depth(png::BitDepth::Eight);
     e.set_compression(png::Compression::Fast);
-    e.write_header()?.write_image_data(&v)?;
-    Ok(())
+    let mut e = e.write_header()?;
+    e.write_image_data(&v)?;
+    e.finish()?;
+    Ok(p)
 }
 
 #[derive(Default)]
@@ -525,7 +545,9 @@ mod testes {
     #[test]
     fn foto_em_png() {
         let p = std::env::temp_dir().join(format!("sharknvr-foto-{}/a.png", std::process::id()));
-        salvar_png(&p, (2, 1), vec![1, 2, 3, 0, 4, 5, 6, 0]).unwrap();
+        let salvar = || salvar_png(p.clone(), (2, 1), vec![1, 2, 3, 0, 4, 5, 6, 0]).unwrap();
+        assert_eq!(salvar(), p);
+        assert_eq!(salvar(), p.with_file_name("a (parte 2).png"));
         let mut l = png::Decoder::new(io::BufReader::new(File::open(&p).unwrap()))
             .read_info()
             .unwrap();

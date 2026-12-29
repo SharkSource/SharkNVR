@@ -6,8 +6,11 @@ use crate::player::{Opcoes, Realce};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::time::Duration;
+use std::{env, fs, thread};
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
@@ -68,6 +71,9 @@ pub struct Dados {
     /// Da primeira versão, que só guardava uma.
     #[serde(skip_serializing)]
     camera: Option<Camera>,
+    /// O arquivo existe e não pôde ser lido: gravar por cima apagaria as câmeras.
+    #[serde(skip)]
+    ilegivel: bool,
     pub cameras: Vec<Camera>,
     /// A câmera escolhida.
     pub atual: usize,
@@ -91,12 +97,15 @@ pub struct Dados {
     pub limite: u32,
     pub tema: Tema,
     pub cor: Cor,
+    /// Procurar versão nova uma vez por dia e instalar com o app fechado.
+    pub atualizar: bool,
 }
 
 impl Default for Dados {
     fn default() -> Self {
         Self {
             camera: None,
+            ilegivel: false,
             cameras: Vec::new(),
             atual: 0,
             grade: true,
@@ -112,6 +121,7 @@ impl Default for Dados {
             limite: 20,
             tema: Tema::Sistema,
             cor: Cor::Shark,
+            atualizar: true,
         }
     }
 }
@@ -186,15 +196,33 @@ pub fn endereco(texto: &str) -> Option<(String, u16, u16)> {
 
 impl Dados {
     pub fn ler() -> Self {
-        let arquivo = pasta().join("dados.json");
-        let Ok(b) = fs::read(&arquivo) else {
-            return Self::default();
-        };
-        Self::de(&b).unwrap_or_else(|_| {
-            // Estragado: guarda uma cópia, para nada se perder sem aviso.
-            _ = fs::rename(&arquivo, pasta().join("dados-com-defeito.json"));
-            Self::default()
-        })
+        Self::ler_de(&pasta())
+    }
+
+    fn ler_de(pasta: &Path) -> Self {
+        let arquivo = pasta.join("dados.json");
+        let mut lido = fs::read(&arquivo);
+        // Um antivírus ou uma cópia de segurança pode segurar o arquivo por um instante.
+        for _ in 0..5 {
+            match &lido {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    thread::sleep(Duration::from_millis(60));
+                    lido = fs::read(&arquivo);
+                }
+                _ => break,
+            }
+        }
+        match lido {
+            Ok(b) => Self::de(&b).unwrap_or_else(|_| {
+                // Estragado: guarda uma cópia, para nada se perder sem aviso.
+                _ = fs::rename(&arquivo, pasta.join("dados-com-defeito.json"));
+                Self::default()
+            }),
+            Err(e) => Self {
+                ilegivel: e.kind() != io::ErrorKind::NotFound,
+                ..Self::default()
+            },
+        }
     }
 
     fn de(b: &[u8]) -> serde_json::Result<Self> {
@@ -225,6 +253,11 @@ impl Dados {
     }
 
     pub fn guardar(&self) -> io::Result<()> {
+        if self.ilegivel {
+            return Err(io::Error::other(
+                "o arquivo com as suas câmeras está em uso por outro programa. Feche e abra o SharkNVR",
+            ));
+        }
         gravar(&pasta().join("dados.json"), &serde_json::to_vec_pretty(self)?)
     }
 
@@ -258,7 +291,11 @@ fn gravar(arquivo: &Path, b: &[u8]) -> io::Result<()> {
         fs::create_dir_all(p)?;
     }
     let novo = arquivo.with_extension(format!("{}.novo", std::process::id()));
-    fs::write(&novo, b)?;
+    let mut f = File::create(&novo)?;
+    f.write_all(b)?;
+    // Sem isto, uma queda de energia pode deixar o nome novo com o arquivo ainda vazio.
+    f.sync_all()?;
+    drop(f);
     fs::rename(&novo, arquivo)
 }
 
@@ -321,6 +358,21 @@ mod testes {
         assert_eq!(d.cameras[0].rotulo(), "Câmera");
         let novo = serde_json::to_vec(&d).unwrap();
         assert_eq!(Dados::de(&novo).unwrap(), d);
+    }
+
+    #[test]
+    fn um_arquivo_preso_nao_e_apagado() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let pasta = env::temp_dir().join(format!("sharknvr-dados-{}", std::process::id()));
+        assert_eq!(Dados::ler_de(&pasta), Dados::default());
+        let arquivo = pasta.join("dados.json");
+        gravar(&arquivo, br#"{"volume": 0.25}"#).unwrap();
+        let preso = File::options().read(true).share_mode(0).open(&arquivo).unwrap();
+        let d = Dados::ler_de(&pasta);
+        assert!(d.ilegivel && d.guardar().is_err());
+        drop(preso);
+        assert_eq!(Dados::ler_de(&pasta).volume, 0.25);
+        fs::remove_dir_all(pasta).unwrap();
     }
 
     #[test]

@@ -52,12 +52,26 @@ $env:SHARKNVR_DADOS = $null
 $apareceu = Esperar 60 { $janela.Refresh(); $janela.HasExited -or $janela.MainWindowHandle -ne 0 }
 Conferir 'a janela abriu' ($apareceu -and -not $janela.HasExited)
 
-# Atualizar é instalar por cima, com o app aberto.
-$processo = Start-Process $instalador -ArgumentList $silencioso -PassThru
+# O que "Atualizar agora" faz: instala por cima com o app aberto e o abre de novo.
+# Sem -Wait, que esperaria também o app reaberto, e ele não fecha.
+$processo = Start-Process $instalador -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ABRIR=1' -PassThru
 $null = $processo.Handle # sem isto, o código de saída se perde
 Conferir 'a atualização terminou' ($processo.WaitForExit(180000))
 Conferir "atualização terminou com código $($processo.ExitCode)" ($processo.ExitCode -eq 0)
 Conferir 'a versão antiga foi fechada' (Esperar 10 { $janela.HasExited })
+$aberto = { Get-Process SharkNVR -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1 }
+Conferir 'o app abriu de novo sozinho' (Esperar 60 { & $aberto })
+$janela = & $aberto
+
+# A que entra sozinha acha o app fechado e não abre nada.
+$janela.CloseMainWindow() | Out-Null
+Conferir 'a janela fechou' (Esperar 20 { $janela.HasExited })
+$processo = Start-Process $instalador -ArgumentList ($silencioso + '/ABRIR=0') -PassThru
+$null = $processo.Handle
+Conferir 'a atualização sozinha terminou' ($processo.WaitForExit(180000))
+Conferir "atualização sozinha terminou com código $($processo.ExitCode)" ($processo.ExitCode -eq 0)
+Conferir 'nada abriu' (-not (Esperar 5 { & $aberto }))
+Conferir 'o aviso da troca saiu' (-not (Test-Path "$dados\atualizacao\instalando"))
 
 $env:SHARKNVR_DADOS = "$temporaria\dados"
 $janela = Start-Process $executavel -PassThru
@@ -67,12 +81,15 @@ Conferir 'a versão nova abriu' (Esperar 60 { $janela.Refresh(); -not $janela.Ha
 # Continua aberta de propósito: o desinstalador precisa fechá-la.
 $criada = -not (Test-Path $dados)
 New-Item -ItemType Directory -Force $dados | Out-Null
-$antes = @(Get-ChildItem $dados -Recurse -File).Count
+# O que a atualização baixou não conta: sai junto com o programa.
+$contar = { @(Get-ChildItem $dados -Recurse -File | Where-Object FullName -NotLike "$dados\atualizacao\*").Count }
+$antes = & $contar
 $processo = Start-Process "$app\unins000.exe" -ArgumentList $silencioso -PassThru -Wait
 Conferir "desinstalação terminou com código $($processo.ExitCode)" ($processo.ExitCode -eq 0)
 Conferir 'o programa foi fechado e removido' (Esperar 30 { $janela.HasExited -and -not (Test-Path $app) })
 Conferir 'atalho e pasta removidos' (Esperar 10 { -not (Test-Path (Split-Path $atalho)) })
-Conferir 'os dados ficaram' ((Test-Path $dados) -and @(Get-ChildItem $dados -Recurse -File).Count -eq $antes)
+Conferir 'os dados ficaram' ((Test-Path $dados) -and (& $contar) -ge $antes)
+Conferir 'o instalador baixado saiu' (-not (Test-Path "$dados\atualizacao"))
 
 if ($criada) { Remove-Item $dados -Recurse -Force }
 Remove-Item $temporaria -Recurse -Force

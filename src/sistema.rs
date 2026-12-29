@@ -5,10 +5,14 @@
 
 use std::cell::Cell;
 use std::ffi::c_void;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
+use std::time::Duration;
+use std::{env, thread};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::System::Com::{
@@ -16,9 +20,12 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
 
 /// O mesmo número usado no `build.rs`.
 const ICONE: usize = 1;
@@ -29,6 +36,77 @@ thread_local! {
 
 fn da(janela: isize) -> HWND {
     HWND(janela as *mut c_void)
+}
+
+/// `false` se já havia um SharkNVR aberto com os mesmos dados, que é trazido para a frente. Dois abertos gravariam o
+/// mesmo movimento duas vezes, e um apagaria as câmeras que o outro guardou.
+pub fn unico() -> bool {
+    let mut quem = DefaultHasher::new();
+    nucleo::dados::pasta().to_string_lossy().to_lowercase().hash(&mut quem);
+    let nome = HSTRING::from(format!("SharkNVR-{:016x}", quem.finish()));
+    for _ in 0..50 {
+        unsafe {
+            // Fica aberto até o programa acabar.
+            let Ok(h) = CreateMutexW(None, false, &nome) else {
+                return true;
+            };
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                return true;
+            }
+            _ = CloseHandle(h);
+        }
+        if trazer() {
+            return false;
+        }
+        // Sem janela, o outro ainda está abrindo, ou fechou e termina uma gravação.
+        thread::sleep(Duration::from_millis(200));
+    }
+    true
+}
+
+/// Põe na frente a janela deste mesmo programa aberta em outro processo, se houver uma.
+fn trazer() -> bool {
+    unsafe extern "system" fn ver(h: HWND, achada: LPARAM) -> BOOL {
+        let mut t = [0; 16];
+        // SAFETY: `achada` aponta para a variável de `trazer`, que espera a busca acabar.
+        unsafe {
+            let n = GetWindowTextW(h, &mut t) as usize;
+            let nossa = IsWindowVisible(h).as_bool() && String::from_utf16_lossy(&t[..n]) == "SharkNVR";
+            if nossa && programa(h).is_some_and(|p| env::current_exe().is_ok_and(|e| e == p)) {
+                *(achada.0 as *mut HWND) = h;
+                return false.into();
+            }
+        }
+        true.into()
+    }
+    let mut achada = HWND::default();
+    unsafe {
+        // Parar no meio, com a janela achada, também volta como erro.
+        _ = EnumWindows(Some(ver), LPARAM(&raw mut achada as isize));
+        if achada.is_invalid() {
+            return false;
+        }
+        if IsIconic(achada).as_bool() {
+            _ = ShowWindow(achada, SW_RESTORE);
+        }
+        _ = SetForegroundWindow(achada);
+    }
+    true
+}
+
+/// O executável dono da janela.
+fn programa(h: HWND) -> Option<PathBuf> {
+    let mut t = [0; 1024];
+    let mut n = t.len() as u32;
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(h, Some(&mut id));
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(t.as_mut_ptr()), &mut n);
+        _ = CloseHandle(p);
+        r.ok()?;
+    }
+    Some(std::ffi::OsString::from_wide(&t[..n as usize]).into())
 }
 
 pub fn por_icone(janela: isize) {

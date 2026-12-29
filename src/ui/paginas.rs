@@ -3,6 +3,7 @@
 use super::ao_vivo::duracao;
 use super::tema::*;
 use super::{Acao, Campo, Conexao, Enviar, Janela, Message, ao};
+use nucleo::atualizacao;
 use nucleo::dados::{Cor, Tema};
 use nucleo::gravacoes::{Arquivo, Tipo};
 use std::rc::Rc;
@@ -46,8 +47,7 @@ fn tamanho(bytes: u64) -> String {
     t.replace('.', ",")
 }
 
-/// Um ajuste, com o controle à direita.
-/// Um ajuste em um cartão. Os ícones ficam todos em uma coluna.
+/// Um ajuste em um cartão, com o controle à direita. Os ícones ficam todos em uma coluna.
 fn ajuste(simbolo: impl Into<View>, nome: &str, detalhe: &str, controle: impl Into<View>) -> Border {
     let mut textos = vec![keyed("nome", texto(nome, CORPO).text_wrapping(TextWrapping::Wrap))];
     if !detalhe.is_empty() {
@@ -457,13 +457,51 @@ impl Janela {
         ));
 
         v.push(keyed("t-sobre", secao("Sobre")));
+        let (instalado, estado) = (atualizacao::instalado(), &self.atualizacao);
+        v.push(keyed(
+            "sozinho",
+            ajuste(
+                desenho(glifo::ATUALIZAR),
+                "Atualizar sozinho",
+                atualizacao::explicacao(),
+                StackPanel::new()
+                    .orientation(Orientation::Horizontal)
+                    .spacing(12.0)
+                    .children((
+                        texto(
+                            if d.atualizar && instalado {
+                                "Ligado"
+                            } else {
+                                "Desligado"
+                            },
+                            CORPO,
+                        ),
+                        ToggleSwitch::new()
+                            .is_on(d.atualizar && instalado)
+                            .is_enabled(instalado)
+                            .width(40.0)
+                            .min_width(0.0)
+                            .automation_name("Atualizar sozinho")
+                            .on_content("")
+                            .off_content("")
+                            .on_toggled(e.callback(|sim: bool| Message::Acao(Acao::AtualizarSozinho(sim)))),
+                    )),
+            ),
+        ));
         v.push(keyed(
             "sobre",
             ajuste(
                 marca(20.0),
-                "SharkNVR",
-                "Fala só com a câmera, na sua rede; nada vai para a internet. Sem vínculo com fabricantes de câmeras.",
-                texto(concat!("Versão ", env!("CARGO_PKG_VERSION")), CORPO).opacity(APOIO),
+                concat!("SharkNVR ", env!("CARGO_PKG_VERSION")),
+                &estado.texto().unwrap_or_else(|| {
+                    "As imagens não saem da sua rede: o app só usa a internet para se atualizar. Sem vínculo com \
+                     fabricantes de câmeras."
+                        .into()
+                }),
+                Button::new()
+                    .is_enabled(!estado.ocupado())
+                    .on_click(ao(e, Acao::Atualizar))
+                    .content(estado.botao()),
             ),
         ));
         // Uma coluna no meio, como nas Configurações do Windows: em toda a largura de uma tela grande, os controles

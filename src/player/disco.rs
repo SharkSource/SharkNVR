@@ -9,10 +9,12 @@ use crate::gravacoes::{self, Tipo};
 use crate::relogio::Data;
 use std::collections::VecDeque;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::core::HSTRING;
 
 /// Quanto gravar de antes do movimento.
 const ANTES: Tempo = 5 * SEGUNDO;
@@ -22,6 +24,10 @@ const DEPOIS: Duration = Duration::from_secs(10);
 const MAIOR_TRECHO: Tempo = 600 * SEGUNDO;
 /// Sem nenhum quadro-chave, a memória não cresce para sempre.
 const MAIOR_ESPERA: usize = 4000;
+/// O que a gravação sempre deixa livre: com o disco cheio, o Windows e os outros programas param.
+const SOBRA: u64 = 1024 * 1024 * 1024;
+/// De quanto em quanto tempo o espaço é conferido.
+const CONFERIR: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opcoes {
@@ -61,7 +67,21 @@ struct Disco<F> {
     parou: Option<Instant>,
     automatica: Option<Gravador>,
     avisado: (bool, bool),
+    /// Quanto há livre na pasta; os testes põem outro valor.
+    livre: fn(&Path) -> u64,
+    conferido: Instant,
     ao: F,
+}
+
+fn espaco_livre(pasta: &Path) -> u64 {
+    // A pasta das gravações só é criada na primeira; antes disso, vale o disco da que existe.
+    let existe = pasta.ancestors().find(|p| p.exists()).unwrap_or(pasta);
+    let mut livre = 0;
+    // SAFETY: o texto e o número vivem durante a chamada.
+    match unsafe { GetDiskFreeSpaceExW(&HSTRING::from(existe), Some(&mut livre), None, None) } {
+        Ok(()) => livre,
+        Err(_) => u64::MAX,
+    }
 }
 
 pub(super) fn gravar(fila: &Receiver<Ordem>, opcoes: Opcoes, ao: impl Fn(Aviso)) {
@@ -74,6 +94,8 @@ pub(super) fn gravar(fila: &Receiver<Ordem>, opcoes: Opcoes, ao: impl Fn(Aviso))
         parou: None,
         automatica: None,
         avisado: (false, false),
+        livre: espaco_livre,
+        conferido: Instant::now(),
         ao,
     };
     loop {
@@ -141,8 +163,26 @@ impl<F: Fn(Aviso)> Disco<F> {
         (1..self.antes.len()).find(|&i| Self::eh_chave(&self.antes[i]))
     }
 
+    /// Fecha o que está sendo gravado antes de o disco encher: sem lugar para o índice, o arquivo ficaria ruim.
+    fn conferir_espaco(&mut self) {
+        let gravando = self.manual.is_some() || self.automatica.is_some();
+        if !gravando || self.conferido.elapsed() < CONFERIR {
+            return;
+        }
+        self.conferido = Instant::now();
+        if (self.livre)(&self.opcoes.pasta) >= SOBRA {
+            return;
+        }
+        for manual in [true, false] {
+            if if manual { &self.manual } else { &self.automatica }.is_some() {
+                self.falhou(manual, &cheio());
+            }
+        }
+    }
+
     /// Abre e fecha os arquivos conforme o momento.
     fn acertar(&mut self) {
+        self.conferir_espaco();
         if self.quer && self.manual.is_none() {
             // Do quadro-chave mais recente: começa na hora do clique, ou bem pouco antes.
             if let Some(i) = self.antes.iter().rposition(|p| Self::eh_chave(p)) {
@@ -180,7 +220,11 @@ impl<F: Fn(Aviso)> Disco<F> {
     fn abrir(&self, manual: bool, de: usize) -> Option<Gravador> {
         let tipo = if manual { Tipo::Manual } else { Tipo::Movimento };
         let mut g = Gravador::novo(self.opcoes.arquivo(tipo));
-        let r = self.antes.iter().skip(de).try_for_each(|p| g.receber(p));
+        let r = if (self.livre)(&self.opcoes.pasta) < SOBRA {
+            Err(cheio())
+        } else {
+            self.antes.iter().skip(de).try_for_each(|p| g.receber(p))
+        };
         match r {
             Ok(()) => Some(g),
             Err(e) => {
@@ -223,13 +267,16 @@ impl<F: Fn(Aviso)> Disco<F> {
     }
 }
 
+fn cheio() -> io::Error {
+    io::Error::other("o disco está quase cheio")
+}
+
 #[cfg(test)]
 mod testes {
     use super::super::{Codec, Trilha};
     use super::*;
     use std::cell::RefCell;
     use std::fs;
-    use std::path::Path;
 
     fn pacotes(segundos: i64) -> Vec<Arc<Pacote>> {
         let v = &include_bytes!("../../tests/simulada/baixa.h264")[..200];
@@ -290,6 +337,8 @@ mod testes {
             parou: None,
             automatica: None,
             avisado: (false, false),
+            livre: |_| u64::MAX,
+            conferido: Instant::now(),
             ao: |a| avisos.borrow_mut().push(a),
         };
         for p in pacotes(20) {
@@ -328,6 +377,47 @@ mod testes {
                 movimento: false
             })
         ));
+        fs::remove_dir_all(pasta).unwrap();
+    }
+
+    #[test]
+    fn para_antes_de_encher_o_disco() {
+        let pasta = std::env::temp_dir().join(format!("sharknvr-cheio-{}", std::process::id()));
+        let avisos = RefCell::new(Vec::new());
+        let mut d = Disco {
+            opcoes: Opcoes {
+                pasta: pasta.clone(),
+                nome: "Sala".into(),
+                movimento: true,
+                limite: u64::MAX,
+            },
+            antes: VecDeque::new(),
+            quer: true,
+            manual: None,
+            movendo: false,
+            parou: None,
+            automatica: None,
+            avisado: (false, false),
+            livre: |_| SOBRA,
+            conferido: Instant::now(),
+            ao: |a| avisos.borrow_mut().push(a),
+        };
+        for p in pacotes(8) {
+            d.receber(Ordem::Pacote(p));
+            d.acertar();
+        }
+        assert!(d.manual.is_some());
+        d.livre = |_| SOBRA - 1;
+        d.conferido -= CONFERIR;
+        d.acertar();
+        assert!(d.manual.is_none() && !d.quer);
+        // O que já tinha sido gravado fica, e nada novo começa.
+        assert_eq!(quantos(&Tipo::Manual.pasta(&pasta)), 1);
+        d.receber(Ordem::Movimento(true));
+        d.acertar();
+        assert!(d.automatica.is_none() && !d.movendo);
+        let falhas = avisos.borrow().iter().filter(|a| matches!(a, Aviso::Falha(_))).count();
+        assert_eq!(falhas, 2);
         fs::remove_dir_all(pasta).unwrap();
     }
 

@@ -57,11 +57,43 @@ Name: "{userdesktop}\SharkNVR"; Filename: "{app}\SharkNVR.exe"; Tasks: area
 ; Fica quando ainda há outro app nela.
 [UninstallDelete]
 Type: dirifempty; Name: "{userprograms}\SharkApps"
+; O instalador que a atualização baixou.
+Type: filesandordirs; Name: "{localappdata}\SharkNVR\atualizacao"
 
 [Run]
 Filename: "{app}\SharkNVR.exe"; Description: "Abrir o SharkNVR"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\SharkNVR.exe"; Parameters: "{code:OQueAbrir}"; Flags: nowait skipifnotsilent; Check: PediuParaAbrir
 
 [Code]
+{ O app aberto no meio da troca vê o aviso "instalando", deixa em "reabrir" o que era para abrir e sai;
+  veja src\atualizacao.rs. }
+function Atualizacao(Nome: String): String;
+begin
+  Result := ExpandConstant('{localappdata}\SharkNVR\atualizacao\') + Nome;
+end;
+
+function PediuParaAbrir: Boolean;
+begin
+  DeleteFile(Atualizacao('instalando'));
+  Result := (ExpandConstant('{param:ABRIR|0}') = '1') or FileExists(Atualizacao('reabrir'));
+end;
+
+function OQueAbrir(Parametro: String): String;
+var
+  Texto: AnsiString;
+begin
+  Result := '';
+  if LoadStringFromFile(Atualizacao('reabrir'), Texto) then
+    Result := UTF8Decode(Texto);
+  DeleteFile(Atualizacao('reabrir'));
+end;
+
+procedure DeinitializeSetup;
+begin
+  DeleteFile(Atualizacao('instalando'));
+  DeleteFile(Atualizacao('reabrir'));
+end;
+
 { Primeiro pede para fechar; só depois força. }
 procedure EncerrarPrograma;
 var
@@ -70,17 +102,21 @@ begin
   for Vez := 1 to 8 do
   begin
     if not Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM SharkNVR.exe', '', SW_HIDE, ewWaitUntilTerminated, Codigo) or (Codigo <> 0) then
-      Exit;
+      Break;
     Sleep(500);
   end;
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM SharkNVR.exe', '', SW_HIDE, ewWaitUntilTerminated, Codigo);
-  Sleep(500);
+  { O que sobra não respondeu ou é o ajudante da atualização, que não tem janela. }
+  if Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM SharkNVR.exe', '', SW_HIDE, ewWaitUntilTerminated, Codigo) and (Codigo = 0) then
+    Sleep(500);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   EncerrarPrograma;
+  DeleteFile(Atualizacao('reabrir'));
+  ForceDirectories(Atualizacao(''));
+  SaveStringToFile(Atualizacao('instalando'), '', False);
 end;
 
 procedure CurUninstallStepChanged(Etapa: TUninstallStep);

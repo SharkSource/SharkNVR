@@ -47,6 +47,7 @@ pub mod glifo {
     pub const IMAGEM: &str = "\u{E91B}";
     pub const DISCO: &str = "\u{EDA2}";
     pub const TEMA: &str = "\u{E771}";
+    pub const ATUALIZAR: &str = "\u{E895}";
     pub const COR: &str = "\u{E790}";
     pub const MOVIMENTO: &str = "\u{E805}";
     pub const SEM_SINAL: &str = "\u{EB5E}";

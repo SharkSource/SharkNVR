@@ -189,7 +189,9 @@ fn trocar(agente: &ureq::Agent, url: &str, cabecalho: &str, corpo: &str, prazo: 
     let sem = |e: ureq::Error| {
         Falha::SemResposta(match e {
             ureq::Error::Timeout(_) => "tempo esgotado".into(),
-            e => e.to_string(),
+            ureq::Error::HostNotFound => "endereço não encontrado".into(),
+            ureq::Error::Io(e) => crate::em_palavras(&e).into(),
+            _ => "resposta inesperada".into(),
         })
     };
     let mut r = agente
