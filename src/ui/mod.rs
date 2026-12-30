@@ -13,7 +13,7 @@ use nucleo::controle::{Controle, Ordem, Pronta, Resposta};
 use nucleo::dados::{Camera, Cor, Dados, Tema, endereco};
 use nucleo::gravacoes::{self, Arquivo, Tipo};
 use nucleo::onvif::{Acesso, Falha, Posicao};
-use nucleo::player::{Aviso, Fase, Realce, Sessao, Tela};
+use nucleo::player::{self, Aviso, Fase, Realce, Saida, Sessao, Tela};
 use nucleo::simulada;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -29,6 +29,8 @@ const MINIMO: (f64, f64) = (720.0, 540.0);
 /// Janelas mais estreitas que isto não têm lugar para o painel.
 const COM_PAINEL: f64 = 860.0;
 const RITMO: Duration = Duration::from_secs(1);
+/// Em Ajustes, de quanto em quanto tempo se procuram fones e caixas ligados ou desligados.
+const RITMO_DAS_SAIDAS: Duration = Duration::from_secs(2);
 /// Em tela cheia, quanto os controles ficam depois que o mouse para.
 const PARADO: Duration = Duration::from_secs(3);
 const AVISO: Duration = Duration::from_secs(6);
@@ -121,6 +123,7 @@ pub enum Acao {
     /// O botão da atualização, que procura, baixa ou abre a página.
     Atualizar,
     Limite(u32),
+    Saida(Option<Saida>),
     Tema(Tema),
     Cor(Cor),
     FecharAviso,
@@ -142,6 +145,8 @@ pub enum Message {
     Rodou(u64, f64, (f64, f64)),
     Arquivos(Vec<Arquivo>),
     Pasta(Option<PathBuf>),
+    ProcurarSaidas,
+    Saidas(Vec<Saida>),
     Apagou(bool),
     Atualizacao(atualizacao::Estado),
     Tique,
@@ -291,6 +296,10 @@ pub struct Janela {
     /// Muda quando a lista virtualizada precisa ser refeita.
     versao: u64,
 
+    /// As saídas de som conectadas; em dia só com os Ajustes abertos.
+    saidas: Vec<Saida>,
+    busca_das_saidas: Option<ComponentTimer>,
+
     pergunta: Option<Pergunta>,
     aviso: Option<(InfoBarSeverity, String)>,
     atualizacao: atualizacao::Estado,
@@ -334,6 +343,8 @@ impl Component for Janela {
             marcado: None,
             lista: ElementRef::new(),
             versao: 0,
+            saidas: Vec::new(),
+            busca_das_saidas: None,
             pergunta: None,
             aviso: None,
             atualizacao: atualizacao::Estado::default(),
@@ -419,6 +430,12 @@ impl Component for Janela {
                     self.mudar_dados(|d| d.pasta = Some(p), context);
                     self.acertar_opcoes();
                 }
+            }
+            Message::ProcurarSaidas => self.procurar_saidas(context),
+            Message::Saidas(v) => {
+                self.saidas = v;
+                self.busca_das_saidas = (self.pagina == Pagina::Ajustes)
+                    .then(|| context.set_timeout(RITMO_DAS_SAIDAS, Message::ProcurarSaidas));
             }
             Message::Apagou(certo) => {
                 if !certo {
@@ -739,6 +756,10 @@ impl Janela {
             Acao::Limite(n) => {
                 self.mudar_dados(|d| d.limite = n, context);
                 self.acertar_opcoes();
+            }
+            Acao::Saida(s) => {
+                self.mudar_dados(|d| d.saida = s, context);
+                self.acertar_volume();
             }
             Acao::Tema(t) => self.mudar_dados(|d| d.tema = t, context),
             Acao::Cor(c) => {
@@ -1116,7 +1137,7 @@ impl Janela {
         match p {
             Pagina::AoVivo => self.montagem += 1,
             Pagina::Gravacoes => self.listar(context),
-            Pagina::Ajustes => {}
+            Pagina::Ajustes => self.procurar_saidas(context),
         }
         self.acertar_visivel();
         self.acertar_relogio(context);
@@ -1129,6 +1150,13 @@ impl Janela {
     fn listar(&self, context: &ComponentContext<Self>) {
         let (p, antes) = (self.pasta(), Arc::clone(&self.arquivos));
         context.spawn_background(move |_| Message::Arquivos(gravacoes::listar(&p, &antes)));
+    }
+
+    fn procurar_saidas(&mut self, context: &ComponentContext<Self>) {
+        self.busca_das_saidas = None;
+        if self.pagina == Pagina::Ajustes {
+            context.spawn_background(|_| Message::Saidas(player::saidas()));
+        }
     }
 
     /// A janela não tem lugar para o painel ao lado da imagem.
@@ -1149,10 +1177,11 @@ impl Janela {
         }
     }
 
-    /// Só se ouve a câmera escolhida.
+    /// Só se ouve a câmera escolhida, na saída de som escolhida.
     fn acertar_volume(&self) {
         for (i, v) in self.vistas.iter().enumerate() {
             if let Some(s) = &v.sessao {
+                s.saida(self.dados.saida.as_ref().map(|x| x.id.clone()));
                 let ouvir = i == self.dados.atual && !self.dados.mudo;
                 s.volume(if ouvir { self.dados.volume } else { 0.0 });
             }

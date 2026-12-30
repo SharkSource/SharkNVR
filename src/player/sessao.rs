@@ -64,6 +64,8 @@ pub struct Medidas {
 struct Estado {
     /// `f32` em bits; zero quando está mudo.
     volume: AtomicU32,
+    /// O código da saída de som escolhida; nada é a padrão do Windows.
+    saida: Mutex<Option<String>>,
     /// Escondida, a imagem não é decodificada.
     visivel: AtomicBool,
     medidas: Mutex<Medidas>,
@@ -102,6 +104,7 @@ impl Sessao {
         let ao: Arc<dyn Fn(Aviso) + Send + Sync> = Arc::new(ao);
         let estado = Arc::new(Estado {
             volume: AtomicU32::new(0),
+            saida: Mutex::default(),
             visivel: AtomicBool::new(true),
             medidas: Mutex::default(),
             atrasado: AtomicBool::new(false),
@@ -139,6 +142,11 @@ impl Sessao {
     /// De 0 a 1.
     pub fn volume(&self, v: f64) {
         self.estado.volume.store((v as f32).clamp(0.0, 1.0).to_bits(), Relaxed);
+    }
+
+    /// O código de uma das `saidas`, ou nada para a padrão do Windows.
+    pub fn saida(&self, id: Option<String>) {
+        *trancar(&self.estado.saida) = id;
     }
 
     pub fn visivel(&self, sim: bool) {
@@ -316,7 +324,7 @@ impl<'a> Imagem<'a> {
                 }
                 Ok(ParaImagem::Pacote(p)) => {
                     let v = f32::from_bits(self.estado.volume.load(Relaxed));
-                    self.alto.tocar(&p, v);
+                    self.alto.tocar(&p, v, &self.estado.saida);
                 }
                 Ok(ParaImagem::Caiu) => {
                     self.video = None;
@@ -458,16 +466,25 @@ struct AltoFalante {
     placa: Option<Placa>,
     aac: Option<Aac>,
     som: Som,
+    /// A que o usuário escolheu, como em `Estado`.
+    saida: Option<String>,
     /// Quando a placa de som falhou; tenta de novo depois de um tempo.
     falhou: Option<Instant>,
 }
 
 impl AltoFalante {
-    fn tocar(&mut self, p: &Pacote, volume: f32) {
+    fn tocar(&mut self, p: &Pacote, volume: f32, saida: &Mutex<Option<String>>) {
         if volume <= 0.0 {
             self.placa = None;
             return;
         }
+        let s = trancar(saida);
+        if *s != self.saida {
+            self.saida.clone_from(&s);
+            // A nova não espera pelo erro da outra.
+            (self.placa, self.falhou) = (None, None);
+        }
+        drop(s);
         if self.falhou.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return;
         }
@@ -500,7 +517,7 @@ impl AltoFalante {
         }
         let serve = |a: &mut Placa| (a.taxa, a.canais) == (s.taxa, s.canais) && !a.trocou();
         if !self.placa.as_mut().is_some_and(serve) {
-            self.placa = Some(Placa::abrir(s.taxa, s.canais)?);
+            self.placa = Some(Placa::abrir(s.taxa, s.canais, self.saida.as_deref())?);
         }
         let Some(a) = &mut self.placa else { return Ok(()) };
         a.volume(volume);

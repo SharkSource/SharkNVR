@@ -25,7 +25,8 @@ atualização* abre a página de download.
 
 ## O que faz
 
-- Imagem ao vivo em 2K ou leve, com som, tela cheia e foto.
+- Imagem ao vivo em 2K ou leve, com som, tela cheia e foto. O som sai pela saída padrão do Windows ou por outra, à
+  sua escolha em *Ajustes*.
 - Movimento pelos botões ou pelas setas do teclado, e posições salvas, com o nome que você quiser.
 - Zoom de até 8 vezes com a roda do mouse, no ponto em que ela está. É na tela: a foto e a gravação saem inteiras.
 - Realce da imagem: tira o chuvisco, clareia as sombras e dá nitidez, também no zoom. É só na tela, e diminui sozinho

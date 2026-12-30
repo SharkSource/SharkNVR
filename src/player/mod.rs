@@ -11,6 +11,7 @@ mod rede;
 mod sessao;
 mod tela;
 
+pub use audio::{Saida, saidas};
 pub use disco::Opcoes;
 pub use realce::Realce;
 pub use sessao::{Aviso, Fase, Medidas, Sessao};

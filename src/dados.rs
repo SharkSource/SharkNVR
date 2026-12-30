@@ -2,7 +2,7 @@
 //! nesta conta, neste computador.
 
 use crate::onvif::{Acesso, Posicao};
-use crate::player::{Opcoes, Realce};
+use crate::player::{Opcoes, Realce, Saida};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -86,6 +86,8 @@ pub struct Dados {
     /// De 0 a 1.
     pub volume: f64,
     pub mudo: bool,
+    /// Nada é a padrão do Windows.
+    pub saida: Option<Saida>,
     /// De 0,1 a 1.
     pub velocidade: f64,
     pub preencher: bool,
@@ -115,6 +117,7 @@ impl Default for Dados {
             alta: true,
             volume: 0.8,
             mudo: true,
+            saida: None,
             velocidade: 0.5,
             preencher: false,
             realce: Realce::default(),
@@ -364,6 +367,13 @@ mod testes {
         let d = Dados::de(velho.as_bytes()).unwrap();
         assert_eq!((d.cameras.len(), d.alta), (1, false));
         assert_eq!(d.cameras[0].rotulo(), "Câmera");
+        let d = Dados {
+            saida: Some(Saida {
+                id: "{0.0.0}.{a}".into(),
+                nome: "Fone (USB)".into(),
+            }),
+            ..d
+        };
         let novo = serde_json::to_vec(&d).unwrap();
         assert_eq!(Dados::de(&novo).unwrap(), d);
     }

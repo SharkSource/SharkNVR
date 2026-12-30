@@ -6,6 +6,7 @@ use super::{Acao, Campo, Conexao, Enviar, Janela, Message, ao};
 use nucleo::atualizacao;
 use nucleo::dados::{Cor, Tema};
 use nucleo::gravacoes::{Arquivo, Tipo};
+use nucleo::player::Saida;
 use std::rc::Rc;
 use windows_reactor::*;
 
@@ -33,6 +34,21 @@ fn escolha<T: Copy + PartialEq + 'static>(
             Some(o) if o.1 != atual => Message::Acao(acao(o.1)),
             _ => Message::Nada,
         }))
+}
+
+/// O que a lista de saídas de som mostra, e a escolhida nela. A escolhida continua na lista desconectada.
+fn opcoes_de_som(ligadas: &[Saida], escolhida: Option<&Saida>) -> (Vec<(String, Option<Saida>)>, usize) {
+    let mut v = vec![("Igual ao Windows".to_string(), None)];
+    v.extend(ligadas.iter().map(|s| (s.nome.clone(), Some(s.clone()))));
+    let Some(e) = escolhida else { return (v, 0) };
+    let i = match ligadas.iter().position(|s| s.id == e.id) {
+        Some(i) => i + 1,
+        None => {
+            v.push((format!("{} (desconectada)", e.nome), Some(e.clone())));
+            v.len() - 1
+        }
+    };
+    (v, i)
 }
 
 fn tamanho(bytes: u64) -> String {
@@ -445,6 +461,31 @@ impl Janela {
             ),
         ));
 
+        v.push(keyed("t-som", secao("Som")));
+        let (opcoes, atual) = opcoes_de_som(&self.saidas, d.saida.as_ref());
+        let nomes: Vec<String> = opcoes.iter().map(|o| o.0.clone()).collect();
+        v.push(keyed(
+            // Outra lista é outro controle: o do Windows perde a opção marcada quando as opções mudam.
+            format!("saida-{}", nomes.join("|")),
+            ajuste(
+                desenho(glifo::VOLUME),
+                "Saída de som",
+                "Onde ouvir as câmeras. Se ela for desconectada, o som sai pela padrão do Windows até ela voltar.",
+                ComboBox::new()
+                    .width(280.0)
+                    .automation_name("Saída de som")
+                    .items_source(nomes)
+                    .selected_index(atual)
+                    // Também avisa quando é o app que muda a opção.
+                    .on_selection_changed(e.callback(move |i: Option<usize>| {
+                        match i.and_then(|i| opcoes.get(i).map(|o| (i, o))) {
+                            Some((i, o)) if i != atual => Message::Acao(Acao::Saida(o.1.clone())),
+                            _ => Message::Nada,
+                        }
+                    })),
+            ),
+        ));
+
         v.push(keyed("t-aparencia", secao("Aparência")));
         v.push(keyed(
             "tema",
@@ -608,6 +649,21 @@ fn arquivo(a: &Arquivo, camera: &str, marcado: bool, e: &Enviar) -> View {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn saidas_de_som() {
+        let s = |id: &str| Saida {
+            id: id.into(),
+            nome: format!("Fone {id}"),
+        };
+        let ligadas = [s("a"), s("b")];
+        let (v, i) = opcoes_de_som(&ligadas, None);
+        assert_eq!((v.len(), i, &v[0].1), (3, 0, &None));
+        let (v, i) = opcoes_de_som(&ligadas, Some(&s("b")));
+        assert_eq!((v.len(), &v[i]), (3, &("Fone b".into(), Some(s("b")))));
+        let (v, i) = opcoes_de_som(&ligadas, Some(&s("c")));
+        assert_eq!((v.len(), &v[i]), (4, &("Fone c (desconectada)".into(), Some(s("c")))));
+    }
 
     #[test]
     fn tamanhos() {
